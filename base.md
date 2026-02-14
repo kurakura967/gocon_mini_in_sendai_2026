@@ -63,13 +63,14 @@ Go Conference mini in Sendai 2026
 - 「なぜ改善されたのか？」を内部設計から理解したくなった
 - 調べてみると、自分のコードにも活かせる設計パターンがあった
 
-**今日話す3つの改善ポイント**
+**今日話す4つの改善ポイント**
 1. パッケージ分離
-2. sync.Pool
-3. 4セグメントバッファ
+2. エラーの原因特定
+3. オブジェクトの再利用（sync.Pool）
+4. 効率的なバッファ管理
 
 ---
-# v2のUnmarshal: 3つの改善ポイント
+# v2のUnmarshal: 4つの改善ポイント
 
 ```go
 func Unmarshal(in []byte, out any, opts ...Options) (err error) {
@@ -81,9 +82,12 @@ func Unmarshal(in []byte, out any, opts ...Options) (err error) {
 }
 ```
 
-- `export.` → 改善点1: パッケージ分離
-- `Get/PutBufferedDecoder` → 改善点2: sync.Pool
-- `dec`の内部バッファ → 改善点3: 4セグメントバッファ
+| コード | 改善ポイント |
+|--------|-------------|
+| `export`オブジェクト | パッケージ分離 |
+| `err` | エラーの原因特定 |
+| `Get/PutBufferedDecoder` | オブジェクトの再利用（sync.Pool） |
+| `Decoder`構造体 | 効率的なバッファ管理 |
 
 ---
 # 改善点1: パッケージ分離
@@ -96,47 +100,51 @@ func Unmarshal(in []byte, out any, opts ...Options) (err error) {
 | jsontext | 構文層 | `{`, `"name"`, `:`, `"Alice"` ... |
 | json | 意味層 | `"Alice"` → `User.Name` |
 
-**なぜ良いか**: 責務が分かれ、変更の影響範囲が限定される
+**なぜ良いか**
+- 責務が分かれ、変更の影響範囲が限定される
+- 構文層（jsontext）を単独で利用できる
 
-**応用**: 「低レベル処理」と「高レベルAPI」を分けると保守しやすい
 
 ---
-# パッケージ分離の恩恵: エラー型の分離
+# 改善点2: エラーの原因特定
 
 `{"name":"Alice","age":"thirty"}` → User.Ageはint型なのでエラー
 
+- **v1**: `cannot unmarshal string into Go struct field User.Age`
+- **v2**: `cannot unmarshal JSON string into Go int within "/age"`
 ```go
-// SemanticError (json層) - マッピングエラー
+// SemanticError (json層)
 &SemanticError{
     JSONPointer: "/age",       // どこで
-    JSONKind:    '"',          // string型
-    JSONValue:   "thirty",     // 実際の値
+    JSONKind:    '"',          // JSON型（string）
     GoType:      reflect.TypeOf(int(0)), // 期待した型
+    ...
 }
 ```
 
 **なぜ原因特定が容易か**
-- JSONPointerで「どこで」、JSONValue で「何が」失敗したか分かる
-- エラー型で「構文」か「マッピング」か一目で判別できる
+- JSONPointerで「どこで」、JSONKindで「何型が」失敗したか分かる
 
 ---
-# 改善点2: sync.Poolによるメモリ効率化
+# 改善点3: オブジェクトの再利用（sync.Pool）
 
 ```
-1回目: Unmarshal({"name":"Alice",...}) → Decoder取得 → 処理 → Pool返却
-2回目: Unmarshal({"name":"Bob",...})   → 同じDecoder再利用 → Pool返却
+1回目: Unmarshal({"name":"Alice",...})
+         ↓ Decoder取得
+         ↓ 処理
+         ↓ Poolへ戻す
+
+2回目: Unmarshal({"name":"Bob",...})
+         ↓ 同じDecoder再利用
 ```
 
 - **v1**: 毎回ゼロ値初期化 → 呼び出しごとにメモリ確保
 - **v2**: `GetBufferedDecoder`/`PutBufferedDecoder`でプール管理
-- 4KB以下は無条件リサイクル、大きなバッファは利用率低下で破棄
 
 **なぜ良いか**: 高頻度呼び出し時のアロケーションとGC圧力を削減
 
-**応用**: 高頻度で生成・破棄するオブジェクトはsync.Poolを検討
-
 ---
-# 改善点3: 4セグメントバッファ設計
+# 改善点4: 効率的なバッファ管理
 
 `{"name":"Alice","age":30}` を`"Alice"`まで読んだ状態：
 
@@ -159,8 +167,9 @@ buf: {"name":"Alice","age":30}
 | 改善 | v2での実装 | 自分のコードへの応用 |
 |------|-----------|-------------------|
 | パッケージ分離 | jsontext + json | 低レベル/高レベルを分ける |
-| sync.Pool | Get/PutBufferedDecoder | 高頻度オブジェクトをプール |
-| 4セグメントバッファ | decodeBuffer | バッファの論理分割で再利用 |
+| エラーの原因特定 | SemanticError | 必要な情報をエラーに含める |
+| オブジェクトの再利用 | sync.Pool | 高頻度オブジェクトをプール |
+| 効率的なバッファ管理 | decodeBuffer | バッファの論理分割で再利用 |
 
 <br>
 
