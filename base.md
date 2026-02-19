@@ -146,33 +146,43 @@ func Unmarshal(in []byte, out any, opts ...Options) (err error) {
 ---
 # 改善点4: 効率的なバッファ管理
 
+`decodeBuffer` — 1つの`[]byte`を論理的に4分割
+
+```go
+type decodeBuffer struct {
+    buf       []byte    // 入力全体を保持するバッファ
+    prevStart int       // 前回読んだ値の開始位置
+    prevEnd   int       // 前回読んだ値の終了位置
+    rd        io.Reader // 入力元（ストリーミング対応）
+}
+```
+
+**責務**: `prevStart`/`prevEnd`で前回値の位置を追跡
+→ `buf[prevStart:prevEnd]`でコピーなしに前回値へアクセス可能
+
+
+---
+# 改善点4: decodeBufferの動作例
+
 `{"name":"Alice","age":30}` を`"Alice"`まで読んだ状態：
 
-```
-buf: {"name":"Alice","age":30}
-     |  読了済み  |前回値 |  未読   |
-     {"name":      "Alice" ,"age":30}
-              ↑         ↑
-          prevStart  prevEnd
-```
+| セグメント | 範囲 | 中身 |
+|-----------|------|------|
+| 読了済み | `buf[0:prevStart]` | `{"name":` |
+| 前回値 | `buf[prevStart:prevEnd]` | `"Alice"` |
+| 未読 | `buf[prevEnd:len]` | `,"age":30}` |
 
-- 前回値(`"Alice"`)にコピーなしでアクセス可能
-- io.Readerからの逐次読み込み（ストリーミング）にも対応
-
-**応用**: バッファを論理分割すると、再利用とストリーミングを両立できる
+- 読み進めるたびに`prevStart`/`prevEnd`を更新するだけ
+- 前回値にコピーなしでアクセス可能
+- **v1**: 値ごとに新しい`[]byte`を切り出し → アロケーション発生
 
 ---
 # まとめ: 標準ライブラリから学ぶ設計パターン
 
-| 改善 | v2での実装 | 自分のコードへの応用 |
-|------|-----------|-------------------|
-| パッケージ分離 | jsontext + json | 低レベル/高レベルを分ける |
-| エラーの原因特定 | SemanticError | 必要な情報をエラーに含める |
-| オブジェクトの再利用 | sync.Pool | 高頻度オブジェクトをプール |
-| 効率的なバッファ管理 | decodeBuffer | バッファの論理分割で再利用 |
+- **パッケージ分離**: jsontext + jsonによる責務の分離
+- **エラーの原因特定**: SemanticErrorによる構造化エラー
+- **オブジェクトの再利用**: sync.Poolによるアロケーション削減
+- **効率的なバッファ管理**: decodeBufferによるコピーなしアクセス
 
 <br>
 
-**標準ライブラリのコードを読むと、自分のコードに活かせる設計パターンが見つかる**
-
----
