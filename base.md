@@ -146,7 +146,7 @@ func Unmarshal(in []byte, out any, opts ...Options) (err error) {
 ---
 # 改善点4: 効率的なバッファ管理
 
-`decodeBuffer` — 1つの`[]byte`を論理的に4分割
+`decodeBuffer` — 1つの`[]byte`を位置情報で論理分割
 
 ```go
 type decodeBuffer struct {
@@ -157,24 +157,11 @@ type decodeBuffer struct {
 }
 ```
 
-**責務**: `prevStart`/`prevEnd`で前回値の位置を追跡
-→ `buf[prevStart:prevEnd]`でコピーなしに前回値へアクセス可能
+例: `{"name":"Alice","age":30}` を`"Alice"`まで読んだ時
+→ `buf[prevStart:prevEnd]` = `"Alice"`
 
-
----
-# 改善点4: decodeBufferの動作例
-
-`{"name":"Alice","age":30}` を`"Alice"`まで読んだ状態：
-
-| セグメント | 範囲 | 中身 |
-|-----------|------|------|
-| 読了済み | `buf[0:prevStart]` | `{"name":` |
-| 前回値 | `buf[prevStart:prevEnd]` | `"Alice"` |
-| 未読 | `buf[prevEnd:len]` | `,"age":30}` |
-
-- 読み進めるたびに`prevStart`/`prevEnd`を更新するだけ
-- 前回値にコピーなしでアクセス可能
-- **v1**: 値ごとに新しい`[]byte`を切り出し → アロケーション発生
+- 位置を更新するだけでコピー不要
+- **v1**: 値ごとに`[]byte`を切り出し → アロケーション発生
 
 ---
 # まとめ: 標準ライブラリから学ぶ設計パターン
